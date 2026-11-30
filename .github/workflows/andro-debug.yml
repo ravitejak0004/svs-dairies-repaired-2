@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - '**.zip'
+      - '*.zip'
       - 'pubspec.yaml'
       - 'lib/**'
       - '.github/workflows/android-debug.yml'
@@ -12,30 +12,37 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Locate and extract project ZIP (if needed)
+      - name: Locate and extract project ZIP if needed
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
           if [ ! -f pubspec.yaml ]; then
-            ZIP_FILE=$(find . -maxdepth 3 -type f -iname '*.zip' | head -n 1 || true)
+            ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' -print -quit)"
             if [ -z "$ZIP_FILE" ]; then
-              echo "No pubspec.yaml at repository root and no source ZIP found."
+              echo "No pubspec.yaml at repository root and no project ZIP found."
               exit 1
             fi
             mkdir -p extracted_source
             unzip -q "$ZIP_FILE" -d extracted_source
-            PROJECT_DIR=$(find extracted_source -type f -name pubspec.yaml -print -quit | xargs -r dirname)
+            PROJECT_DIR="$(find extracted_source -type f -name pubspec.yaml -print -quit | xargs -r dirname)"
             if [ -z "$PROJECT_DIR" ]; then
-              echo "Could not locate pubspec.yaml inside ZIP."
+              echo "Could not find pubspec.yaml inside project ZIP."
               exit 1
             fi
             cp -a "$PROJECT_DIR"/. .
           fi
           test -f pubspec.yaml
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -43,38 +50,51 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Ensure Android SDK 36 is installed
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
       - name: Create Android platform if missing
         shell: bash
         run: |
+          set -euo pipefail
           if [ ! -d android ]; then
             flutter create --platforms=android --project-name svs_dairies .
           fi
 
-      - name: Install Android SDK platform 36
+      - name: Set Android app compile SDK to 36
         shell: bash
         run: |
-          yes | sdkmanager --install "platforms;android-36" || true
-
-      - name: Raise Android compile SDK to 36 for plugins
-        shell: bash
-        run: |
-          set -e
-          FILE=$(find android/app -maxdepth 2 -type f \( -name 'build.gradle' -o -name 'build.gradle.kts' \) | head -n 1)
-          if [ -z "$FILE" ]; then
-            echo "Android app Gradle file not found"
-            exit 1
-          fi
-          if [[ "$FILE" == *.kts ]]; then
-            sed -i -E 's/compileSdk[[:space:]]*=[[:space:]]*[0-9]+/compileSdk = 36/; s/compileSdk[[:space:]]+[0-9]+/compileSdk = 36/' "$FILE"
-          else
-            sed -i -E 's/compileSdk[[:space:]]+[0-9]+/compileSdk 36/; s/compileSdkVersion[[:space:]]+[0-9]+/compileSdkVersion 36/' "$FILE"
-          fi
-          grep -E 'compileSdk' "$FILE"
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          files = [Path("android/app/build.gradle"), Path("android/app/build.gradle.kts")]
+          f = next((p for p in files if p.exists()), None)
+          if f is None:
+              raise SystemExit("android/app Gradle file not found")
+          s = f.read_text()
+          if f.suffix == ".kts":
+              s, n = re.subn(r'compileSdk\\s*=\\s*\\d+', 'compileSdk = 36', s)
+              if n == 0:
+                  s, n = re.subn(r'compileSdk\\s+\\d+', 'compileSdk = 36', s)
+          else:
+              s, n = re.subn(r'compileSdkVersion\\s+\\d+', 'compileSdkVersion 36', s)
+              if n == 0:
+                  s, n = re.subn(r'compileSdk\\s+\\d+', 'compileSdk 36', s)
+          if n == 0:
+              raise SystemExit("Could not locate compileSdk declaration to update")
+          f.write_text(s)
+          print(f"Updated {f} to compile SDK 36")
+          PY
 
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Analyze (diagnostic only)
+      - name: Analyze (diagnostic)
         run: flutter analyze --no-fatal-infos || true
 
       - name: Build debug APK
