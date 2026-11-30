@@ -44,17 +44,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Ensure Android SDK 36 is installed
+      - name: Install Android SDK 36
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --licenses || true
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Create Android platform if missing
@@ -86,7 +89,7 @@ jobs:
               if n == 0:
                   s, n = re.subn(r'compileSdk\\s+\\d+', 'compileSdk 36', s)
           if n == 0:
-              raise SystemExit("Could not locate compileSdk declaration to update")
+              raise SystemExit("Could not locate compileSdk declaration")
           f.write_text(s)
           print(f"Updated {f} to compile SDK 36")
           PY
