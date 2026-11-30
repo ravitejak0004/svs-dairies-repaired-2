@@ -50,6 +50,24 @@ jobs:
             flutter create --platforms=android --project-name svs_dairies .
           fi
 
+
+
+      - name: Install Android SDK 36\n        run: yes | sdkmanager "platforms;android-36"\n\n      - name: Raise Android compile SDK to 36 for plugins
+        shell: bash
+        run: |
+          set -e
+          FILE=$(find android/app -maxdepth 2 -type f \\( -name 'build.gradle' -o -name 'build.gradle.kts' \\) | head -n 1)
+          if [ -z "$FILE" ]; then
+            echo "Android app Gradle file not found"
+            exit 1
+          fi
+          if [[ "$FILE" == *.kts ]]; then
+            sed -i -E 's/compileSdk[[:space:]]*=[[:space:]]*[0-9]+/compileSdk = 36/; s/compileSdk[[:space:]]+[0-9]+/compileSdk = 36/' "$FILE"
+          else
+            sed -i -E 's/compileSdk[[:space:]]+[0-9]+/compileSdk 36/; s/compileSdkVersion[[:space:]]+[0-9]+/compileSdkVersion 36/' "$FILE"
+          fi
+          grep -E 'compileSdk' "$FILE"
+
       - name: Get dependencies
         run: flutter pub get
 
