@@ -1,0 +1,67 @@
+name: Build SVS Dairies Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '**.zip'
+      - 'pubspec.yaml'
+      - 'lib/**'
+      - '.github/workflows/android-debug.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate and extract project ZIP (if needed)
+        shell: bash
+        run: |
+          set -e
+          if [ ! -f pubspec.yaml ]; then
+            ZIP_FILE=$(find . -maxdepth 3 -type f -iname '*.zip' | head -n 1 || true)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "No pubspec.yaml at repository root and no source ZIP found."
+              exit 1
+            fi
+            mkdir -p extracted_source
+            unzip -q "$ZIP_FILE" -d extracted_source
+            PROJECT_DIR=$(find extracted_source -type f -name pubspec.yaml -print -quit | xargs -r dirname)
+            if [ -z "$PROJECT_DIR" ]; then
+              echo "Could not locate pubspec.yaml inside ZIP."
+              exit 1
+            fi
+            cp -a "$PROJECT_DIR"/. .
+          fi
+          test -f pubspec.yaml
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create Android platform if missing
+        shell: bash
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --project-name svs_dairies .
+          fi
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze (diagnostic only)
+        run: flutter analyze --no-fatal-infos || true
+
+      - name: Build debug APK
+        run: flutter build apk --debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SVS-Dairies-debug-APK
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
