@@ -90,25 +90,25 @@ jobs:
           from pathlib import Path
           import re
 
-          kts = Path("android/app/build.gradle.kts")
-          groovy = Path("android/app/build.gradle")
-          f = kts if kts.exists() else groovy if groovy.exists() else None
-          if f is None:
-              raise SystemExit("App Gradle file not found")
+          gradle_files = [
+              Path("android/app/build.gradle.kts"),
+              Path("android/app/build.gradle"),
+          ]
+          gradle_file = next((p for p in gradle_files if p.is_file()), None)
+          if gradle_file is None:
+              raise SystemExit("Neither build.gradle.kts nor build.gradle was found.")
 
-          s = f.read_text()
-          if f.suffix == ".kts":
-              pattern = r"(?m)^(\\s*)compileSdk(?:Version)?\\s*(?:=\\s*)?.*$"
-              replacement = r"\\g<1>compileSdk = 36"
-          else:
-              pattern = r"(?m)^(\\s*)compileSdk(?:Version)?\\s*(?:=\\s*)?.*$"
-              replacement = r"\\g<1>compileSdk 36"
+          content = gradle_file.read_text()
+          pattern = re.compile(r"(?m)^(\s*compileSdk(?:Version)?\s*(?:=\s*)?)([^\n]+)$")
+          match = pattern.search(content)
+          if not match:
+              print("Gradle file contents:")
+              print(content)
+              raise SystemExit("Could not match compileSdk line in " + str(gradle_file))
 
-          s2, count = re.subn(pattern, replacement, s, count=1)
-          if count == 0:
-              raise SystemExit("No compileSdk declaration matched in " + str(f))
-          f.write_text(s2)
-          print("Set compileSdk to 36 in", f)
+          new_content = pattern.sub(lambda m: m.group(1) + "36", content, count=1)
+          gradle_file.write_text(new_content)
+          print("Updated compileSdk declaration to 36 in", gradle_file)
           PY
 
       - name: Get dependencies
