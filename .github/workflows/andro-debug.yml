@@ -50,13 +50,16 @@ jobs:
             flutter create --platforms=android --project-name svs_dairies .
           fi
 
+      - name: Install Android SDK platform 36
+        shell: bash
+        run: |
+          yes | sdkmanager --install "platforms;android-36" || true
 
-
-      - name: Install Android SDK 36\n        run: yes | sdkmanager "platforms;android-36"\n\n      - name: Raise Android compile SDK to 36 for plugins
+      - name: Raise Android compile SDK to 36 for plugins
         shell: bash
         run: |
           set -e
-          FILE=$(find android/app -maxdepth 2 -type f \\( -name 'build.gradle' -o -name 'build.gradle.kts' \\) | head -n 1)
+          FILE=$(find android/app -maxdepth 2 -type f \( -name 'build.gradle' -o -name 'build.gradle.kts' \) | head -n 1)
           if [ -z "$FILE" ]; then
             echo "Android app Gradle file not found"
             exit 1
@@ -83,3 +86,4 @@ jobs:
           name: SVS-Dairies-debug-APK
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
+
