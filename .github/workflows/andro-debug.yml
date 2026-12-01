@@ -30,10 +30,7 @@ jobs:
             mkdir -p extracted_source
             unzip -q "$ZIP_FILE" -d extracted_source
             PROJECT_DIR="$(find extracted_source -type f -name pubspec.yaml -print -quit | xargs -r dirname)"
-            if [ -z "$PROJECT_DIR" ]; then
-              echo "Could not locate pubspec.yaml inside source ZIP."
-              exit 1
-            fi
+            test -n "$PROJECT_DIR" || { echo "pubspec.yaml not found inside ZIP"; exit 1; }
             cp -a "$PROJECT_DIR"/. .
           fi
           test -f pubspec.yaml
@@ -50,7 +47,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Configure Android SDK tools
+      - name: Configure Android SDK
         shell: bash
         run: |
           set -euo pipefail
@@ -78,47 +75,52 @@ jobs:
             flutter create --platforms=android --project-name svs_dairies .
           fi
 
-      - name: Force app compile SDK to 36 and verify
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Force compile SDK 36 across app and Flutter plugin Android modules
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import re
+          import re, os
 
-          paths = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
-          gradle = next((p for p in paths if p.exists()), None)
-          if gradle is None:
-              raise SystemExit("No Android app Gradle file found")
+          roots = [Path("android"), Path.home() / ".pub-cache"]
+          candidates = set()
+          for root in roots:
+              if root.exists():
+                  candidates.update(root.rglob("build.gradle"))
+                  candidates.update(root.rglob("build.gradle.kts"))
 
-          content = gradle.read_text()
-          # Match the compileSdk assignment regardless of its existing value/expression.
-          lines = content.splitlines()
-          indexes = [i for i, line in enumerate(lines)
-                     if re.match(r"^\s*compileSdk(?:Version)?\b", line)]
-          if not indexes:
-              raise SystemExit("No compileSdk statement found in " + str(gradle))
+          touched = []
+          pattern = re.compile(r"(?m)^([ 	]*compileSdk(?:Version)?[ 	]*(?:=[ 	]*)?)([^\n]*)$")
+          for f in sorted(candidates):
+              try:
+                  text = f.read_text(errors="replace")
+              except Exception:
+                  continue
+              if not pattern.search(text):
+                  continue
+              if f.suffix == ".kts":
+                  replacement = r"\g<1>36"
+              else:
+                  # Use numeric 36 in Groovy DSL, whether the line was compileSdk or compileSdkVersion.
+                  replacement = r"\g<1>36"
+              new, n = pattern.subn(replacement, text)
+              if n:
+                  f.write_text(new)
+                  touched.append(str(f))
 
-          i = indexes[0]
-          indent = re.match(r"^(\s*)", lines[i]).group(1)
-          if gradle.suffix == ".kts":
-              lines[i] = indent + "compileSdk = 36"
-          else:
-              lines[i] = indent + "compileSdk 36"
-
-          gradle.write_text("\n".join(lines) + "\n")
-          check = gradle.read_text()
-          if not re.search(r"(?m)^\s*compileSdk(?:Version)?\s*(?:=\s*)?36\s*$", check):
-              raise SystemExit("compileSdk 36 verification failed after rewrite")
-          print("Verified compileSdk 36 in", gradle)
-          print("\n".join(lines[max(0,i-3):i+4]))
+          # Fail clearly if the app Gradle file was not patched.
+          app_files = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          app = next((p for p in app_files if p.exists()), None)
+          if app is None or not re.search(r"(?m)^\s*compileSdk(?:Version)?\s*(?:=\s*)?36\s*$", app.read_text()):
+              raise SystemExit("Main app compileSdk was not successfully set to 36")
+          print("Gradle files patched:", len(touched))
+          for f in touched:
+              print("Patched:", f)
           PY
-
-      - name: Get dependencies
-        run: flutter pub get
-
-      - name: Analyze (diagnostic)
-        run: flutter analyze --no-fatal-infos || true
 
       - name: Build debug APK
         run: flutter build apk --debug
